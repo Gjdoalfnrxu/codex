@@ -106,40 +106,148 @@ impl ClientHandler for LoggingClientHandler {
         params: LoggingMessageNotificationParam,
         _context: NotificationContext<RoleClient>,
     ) {
-        let LoggingMessageNotificationParam {
-            level,
-            logger,
-            data,
-        } = params;
-        let logger = logger.as_deref();
-        match level {
+        // Always tracing-log regardless of callback — useful for debugging.
+        let logger_str = params.logger.as_deref();
+        match params.level {
             LoggingLevel::Emergency
             | LoggingLevel::Alert
             | LoggingLevel::Critical
             | LoggingLevel::Error => {
                 error!(
                     "MCP server log message (level: {:?}, logger: {:?}, data: {})",
-                    level, logger, data
+                    params.level, logger_str, params.data
                 );
             }
             LoggingLevel::Warning => {
                 warn!(
                     "MCP server log message (level: {:?}, logger: {:?}, data: {})",
-                    level, logger, data
+                    params.level, logger_str, params.data
                 );
             }
             LoggingLevel::Notice | LoggingLevel::Info => {
                 info!(
                     "MCP server log message (level: {:?}, logger: {:?}, data: {})",
-                    level, logger, data
+                    params.level, logger_str, params.data
                 );
             }
             LoggingLevel::Debug => {
                 debug!(
                     "MCP server log message (level: {:?}, logger: {:?}, data: {})",
-                    level, logger, data
+                    params.level, logger_str, params.data
                 );
             }
         }
+
+        self.invoke_logging_callback(params).await;
+    }
+}
+
+impl LoggingClientHandler {
+    /// Invoke `send_logging_message` if present.  Separated from the trait
+    /// method so it can be called from tests without needing a live
+    /// `NotificationContext`.
+    async fn invoke_logging_callback(&self, params: LoggingMessageNotificationParam) {
+        if let Some(callback) = &self.send_logging_message {
+            if let Err(err) = callback(params).await {
+                warn!("MCP notification callback failed: {err}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    use futures::FutureExt;
+    use rmcp::model::ClientCapabilities;
+    use rmcp::model::ClientInfo;
+    use rmcp::model::Implementation;
+    use rmcp::model::InitializeRequestParams;
+    use rmcp::model::LoggingLevel;
+    use rmcp::model::LoggingMessageNotificationParam;
+    use rmcp::model::ProtocolVersion;
+    use serde_json::json;
+
+    use super::LoggingClientHandler;
+    use crate::rmcp_client::SendElicitation;
+    use crate::rmcp_client::SendLoggingMessage;
+
+    fn stub_send_elicitation() -> SendElicitation {
+        Box::new(|_id, _req| {
+            async {
+                Err(anyhow::anyhow!("stub: no elicitation expected"))
+            }
+            .boxed()
+        })
+    }
+
+    fn stub_client_info() -> ClientInfo {
+        InitializeRequestParams {
+            meta: None,
+            protocol_version: ProtocolVersion::V_2025_06_18,
+            capabilities: ClientCapabilities::default(),
+            client_info: Implementation {
+                name: "test".to_string(),
+                version: "0".to_string(),
+                title: None,
+                description: None,
+                icons: None,
+                website_url: None,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn logging_callback_is_invoked_when_set() {
+        let fired: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let fired_clone = Arc::clone(&fired);
+
+        let callback: SendLoggingMessage = Box::new(move |params: LoggingMessageNotificationParam| {
+            let fired = Arc::clone(&fired_clone);
+            async move {
+                fired.lock().unwrap().push(params.data.to_string());
+                Ok(())
+            }
+            .boxed()
+        });
+
+        let handler = LoggingClientHandler::new(
+            stub_client_info(),
+            stub_send_elicitation(),
+            Some(callback),
+        );
+
+        handler
+            .invoke_logging_callback(LoggingMessageNotificationParam {
+                level: LoggingLevel::Info,
+                logger: Some("test-logger".to_string()),
+                data: json!("hello from server"),
+            })
+            .await;
+
+        let recorded = fired.lock().unwrap().clone();
+        assert_eq!(recorded, vec!["\"hello from server\""]);
+    }
+
+    #[tokio::test]
+    async fn logging_callback_not_invoked_when_absent() {
+        // Verifies that a handler without a callback does not panic or error
+        // when a logging message arrives.
+        let handler = LoggingClientHandler::new(
+            stub_client_info(),
+            stub_send_elicitation(),
+            /*send_logging_message*/ None,
+        );
+
+        handler
+            .invoke_logging_callback(LoggingMessageNotificationParam {
+                level: LoggingLevel::Debug,
+                logger: None,
+                data: json!({ "key": "value" }),
+            })
+            .await;
+        // no panic = pass
     }
 }
