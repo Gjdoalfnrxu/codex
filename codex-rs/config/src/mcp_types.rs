@@ -187,6 +187,12 @@ pub struct McpServerConfig {
     /// Per-tool approval settings keyed by tool name.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub tools: HashMap<String, McpServerToolConfig>,
+
+    /// When `true`, `notifications/message` pushed by this server are rendered
+    /// as structured frames and injected into the active Codex session as user
+    /// input.  Default is `false`; opt-in per server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub surface_notifications: bool,
 }
 
 impl McpServerConfig {
@@ -262,6 +268,9 @@ pub struct RawMcpServerConfig {
     pub _name: Option<String>,
     #[serde(default)]
     pub tools: Option<HashMap<String, McpServerToolConfig>>,
+    /// See [`McpServerConfig::surface_notifications`].
+    #[serde(default)]
+    pub surface_notifications: Option<bool>,
 }
 
 impl TryFrom<RawMcpServerConfig> for McpServerConfig {
@@ -294,6 +303,7 @@ impl TryFrom<RawMcpServerConfig> for McpServerConfig {
             oauth_resource,
             _name: _,
             tools,
+            surface_notifications,
         } = raw;
 
         let startup_timeout_sec = match (startup_timeout_sec, startup_timeout_ms) {
@@ -366,6 +376,7 @@ impl TryFrom<RawMcpServerConfig> for McpServerConfig {
             oauth,
             oauth_resource,
             tools: tools.unwrap_or_default(),
+            surface_notifications: surface_notifications.unwrap_or_default(),
         })
     }
 }

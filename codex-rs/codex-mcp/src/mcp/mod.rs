@@ -465,6 +465,7 @@ fn codex_apps_mcp_server_config(config: &McpConfig) -> McpServerConfig {
         oauth: None,
         oauth_resource: None,
         tools: HashMap::new(),
+        surface_notifications: false,
     }
 }
 

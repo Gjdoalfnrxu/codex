@@ -340,6 +340,7 @@ fn insert_mcp_server(
             oauth: None,
             oauth_resource: None,
             tools: HashMap::new(),
+        surface_notifications: false,
         },
     );
     if let Err(err) = config.mcp_servers.set(servers) {
