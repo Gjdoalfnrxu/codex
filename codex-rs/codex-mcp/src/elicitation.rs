@@ -4,6 +4,11 @@
 //! from the user. It decides whether the request can be automatically accepted,
 //! must be declined by policy, or should be surfaced as a Codex protocol event
 //! and later resolved through the stored responder.
+//!
+//! This module also owns `make_notification_sender` which creates the
+//! `SendLoggingMessage` closure for servers with `surface_notifications: true`.
+//! The closure renders incoming `notifications/message` payloads as structured
+//! XML-like frames and injects them as user input via `InjectUserInput`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,6 +21,8 @@ use anyhow::Result;
 use anyhow::anyhow;
 use async_channel::Sender;
 use codex_protocol::approvals::ElicitationRequest;
+use codex_rmcp_client::LoggingMessageNotificationParam;
+use codex_rmcp_client::SendLoggingMessage;
 use codex_protocol::approvals::ElicitationRequestEvent;
 use codex_protocol::mcp::RequestId as ProtocolRequestId;
 use codex_protocol::models::PermissionProfile;
@@ -242,6 +249,70 @@ pub(crate) fn elicitation_is_rejected_by_policy(approval_policy: AskForApproval)
 }
 
 type ResponderMap = HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>;
+
+/// Opaque callback used to inject a rendered text string into the active
+/// Codex session as user input.  Created by callers that own a session
+/// submission channel; threaded through `McpConnectionManager` and
+/// `start_server_task` without `codex-mcp` knowing about session internals.
+pub type InjectUserInput =
+    Box<dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync>;
+
+impl ElicitationRequestManager {
+    /// Build a [`SendLoggingMessage`] callback for `server_name` when that
+    /// server's `surface_notifications` flag is `true`.
+    ///
+    /// Returns `None` when the flag is `false` or no injection channel is
+    /// available (the caller passes `inject = None`).
+    pub(crate) fn make_notification_sender(
+        server_name: String,
+        inject: Option<Arc<InjectUserInput>>,
+    ) -> Option<SendLoggingMessage> {
+        let inject = inject?;
+        Some(Box::new(move |params: LoggingMessageNotificationParam| {
+            let server_name = server_name.clone();
+            let inject = Arc::clone(&inject);
+            async move {
+                let text = render_notification_frame(&server_name, &params);
+                inject(text).await;
+                Ok(())
+            }
+            .boxed()
+        }))
+    }
+}
+
+/// Render a `notifications/message` payload as a structured text frame.
+///
+/// Format:
+/// ```
+/// <mcp_notification server="…" level="…" logger="…">
+/// {data}
+/// </mcp_notification>
+/// ```
+///
+/// `data` is pretty-printed JSON for objects/arrays, or the unquoted string
+/// for JSON string values (matching how Claude Code renders channel payloads).
+fn render_notification_frame(
+    server_name: &str,
+    params: &LoggingMessageNotificationParam,
+) -> String {
+    let level = format!("{:?}", params.level).to_lowercase();
+    let logger_attr = params
+        .logger
+        .as_deref()
+        .map(|l| format!(" logger=\"{l}\""))
+        .unwrap_or_default();
+
+    let body = match &params.data {
+        serde_json::Value::String(s) => s.clone(),
+        other => serde_json::to_string_pretty(other)
+            .unwrap_or_else(|_| other.to_string()),
+    };
+
+    format!(
+        "<mcp_notification server=\"{server_name}\" level=\"{level}\"{logger_attr}>\n{body}\n</mcp_notification>"
+    )
+}
 
 fn can_auto_accept_elicitation(elicitation: &CreateElicitationRequestParams) -> bool {
     match elicitation {

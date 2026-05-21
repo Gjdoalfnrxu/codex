@@ -20,6 +20,9 @@ pub(crate) struct Session {
     pub(crate) conversation_id: ThreadId,
     pub(crate) installation_id: String,
     pub(super) tx_event: Sender<Event>,
+    /// Sender side of the submission queue — used to inject `Op`s from within
+    /// the session (e.g., surfacing MCP notifications as user input).
+    pub(super) tx_sub: Sender<Submission>,
     pub(super) agent_status: watch::Sender<AgentStatus>,
     pub(super) out_of_band_elicitation_paused: watch::Sender<bool>,
     pub(super) state: Mutex<SessionState>,
@@ -486,6 +489,7 @@ impl Session {
         models_manager: SharedModelsManager,
         exec_policy: Arc<ExecPolicyManager>,
         tx_event: Sender<Event>,
+        tx_sub: Sender<Submission>,
         agent_status: watch::Sender<AgentStatus>,
         initial_history: InitialHistory,
         session_source: SessionSource,
@@ -1043,6 +1047,7 @@ impl Session {
                 conversation_id: thread_id,
                 installation_id,
                 tx_event: tx_event.clone(),
+                tx_sub: tx_sub.clone(),
                 agent_status,
                 out_of_band_elicitation_paused,
                 state: Mutex::new(state),
@@ -1147,6 +1152,32 @@ impl Session {
                     session_configuration.cwd.to_path_buf(),
                 ),
             };
+            let inject_user_input: Arc<InjectUserInput> = {
+                let tx_sub = tx_sub.clone();
+                Arc::new(Box::new(move |text: String| {
+                    let tx_sub = tx_sub.clone();
+                    async move {
+                        let id = uuid::Uuid::now_v7().to_string();
+                        let _ = tx_sub
+                            .send(Submission {
+                                id,
+                                op: Op::UserInput {
+                                    items: vec![UserInput::Text {
+                                        text,
+                                        text_elements: Vec::new(),
+                                    }],
+                                    environments: None,
+                                    final_output_json_schema: None,
+                                    responsesapi_client_metadata: None,
+                                    thread_settings: Default::default(),
+                                },
+                                trace: None,
+                            })
+                            .await;
+                    }
+                    .boxed()
+                }))
+            };
             let (mcp_connection_manager, cancel_token) = McpConnectionManager::new(
                 &mcp_servers,
                 config.mcp_oauth_credentials_store_mode,
@@ -1163,6 +1194,7 @@ impl Session {
                 tool_plugin_provenance,
                 auth,
                 Some(sess.mcp_elicitation_reviewer()),
+                Some(inject_user_input),
             )
             .instrument(info_span!(
                 "session_init.mcp_manager_init",

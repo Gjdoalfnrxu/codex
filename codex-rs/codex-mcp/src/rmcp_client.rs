@@ -26,6 +26,7 @@ use crate::codex_apps::normalize_codex_apps_callable_namespace;
 use crate::codex_apps::normalize_codex_apps_tool_title;
 use crate::codex_apps::write_cached_codex_apps_tools_if_needed;
 use crate::elicitation::ElicitationRequestManager;
+use crate::elicitation::InjectUserInput;
 use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::mcp::ToolPluginProvenance;
 use crate::runtime::McpRuntimeEnvironment;
@@ -145,6 +146,7 @@ impl AsyncManagedClient {
         runtime_environment: McpRuntimeEnvironment,
         runtime_auth_provider: Option<SharedAuthProvider>,
         client_elicitation_capability: ElicitationCapability,
+        inject_user_input: Option<Arc<InjectUserInput>>,
     ) -> Self {
         let tool_filter = server
             .configured_config()
@@ -192,6 +194,10 @@ impl AsyncManagedClient {
                         elicitation_requests,
                         codex_apps_tools_cache_context,
                         client_elicitation_capability,
+                        surface_notifications: server
+                            .configured_config()
+                            .is_some_and(|config| config.surface_notifications),
+                        inject_user_input,
                     },
                 )
                 .await
@@ -469,6 +475,8 @@ async fn start_server_task(
         elicitation_requests,
         codex_apps_tools_cache_context,
         client_elicitation_capability,
+        surface_notifications,
+        inject_user_input,
     } = params;
     let params = InitializeRequestParams {
         meta: None,
@@ -492,9 +500,14 @@ async fn start_server_task(
     };
 
     let send_elicitation = elicitation_requests.make_sender(server_name.clone(), tx_event);
+    let send_logging_message = if surface_notifications {
+        ElicitationRequestManager::make_notification_sender(server_name.clone(), inject_user_input)
+    } else {
+        None
+    };
 
     let initialize_result = client
-        .initialize(params, startup_timeout, send_elicitation, /*send_logging_message*/ None)
+        .initialize(params, startup_timeout, send_elicitation, send_logging_message)
         .await
         .map_err(StartupOutcomeError::from)?;
 
@@ -554,6 +567,10 @@ struct StartServerTaskParams {
     elicitation_requests: ElicitationRequestManager,
     codex_apps_tools_cache_context: Option<CodexAppsToolsCacheContext>,
     client_elicitation_capability: ElicitationCapability,
+    /// Whether this server opted in to `notifications/message` injection.
+    surface_notifications: bool,
+    /// Shared callback for injecting text into the active session as user input.
+    inject_user_input: Option<Arc<InjectUserInput>>,
 }
 
 async fn make_rmcp_client(

@@ -345,6 +345,32 @@ impl Session {
             guard.cancel();
             *guard = CancellationToken::new();
         }
+        let inject_user_input: Arc<InjectUserInput> = {
+            let tx_sub = self.tx_sub.clone();
+            Arc::new(Box::new(move |text: String| {
+                let tx_sub = tx_sub.clone();
+                async move {
+                    let id = uuid::Uuid::now_v7().to_string();
+                    let _ = tx_sub
+                        .send(Submission {
+                            id,
+                            op: Op::UserInput {
+                                items: vec![UserInput::Text {
+                                    text,
+                                    text_elements: Vec::new(),
+                                }],
+                                environments: None,
+                                final_output_json_schema: None,
+                                responsesapi_client_metadata: None,
+                                thread_settings: Default::default(),
+                            },
+                            trace: None,
+                        })
+                        .await;
+                }
+                .boxed()
+            }))
+        };
         let (refreshed_manager, cancel_token) = McpConnectionManager::new(
             &mcp_servers,
             store_mode,
@@ -361,6 +387,7 @@ impl Session {
             tool_plugin_provenance,
             auth.as_ref(),
             elicitation_reviewer,
+            Some(inject_user_input),
         )
         .await;
         {
