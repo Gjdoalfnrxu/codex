@@ -1068,6 +1068,7 @@ fn blocking_replace_mcp_servers_serializes_tool_approval_overrides() {
                     approval_mode: Some(AppToolApproval::Approve),
                 },
             )]),
+            surface_notifications: false,
         },
     );
 

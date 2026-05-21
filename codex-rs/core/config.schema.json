@@ -2357,6 +2357,11 @@
           "default": null,
           "type": "boolean"
         },
+        "surface_notifications": {
+          "default": null,
+          "description": "See [`McpServerConfig::surface_notifications`].",
+          "type": "boolean"
+        },
         "tool_timeout_sec": {
           "default": null,
           "format": "double",
