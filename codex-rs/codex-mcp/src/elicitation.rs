@@ -536,9 +536,9 @@ mod loop_guard_tests {
     use rmcp::model::LoggingMessageNotificationParam;
     use serde_json::json;
 
-    use super::ElicitationRequestManager;
     use super::InjectUserInput;
     use super::make_notification_in_flight_guard;
+    use super::make_notification_sender;
 
     fn stub_params() -> LoggingMessageNotificationParam {
         LoggingMessageNotificationParam {
@@ -565,7 +565,7 @@ mod loop_guard_tests {
         }));
 
         let in_flight = make_notification_in_flight_guard();
-        let sender = ElicitationRequestManager::make_notification_sender(
+        let sender = make_notification_sender(
             "test-server".to_string(),
             Some(Arc::clone(&inject)),
             Arc::clone(&in_flight),
