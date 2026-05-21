@@ -27,6 +27,40 @@ const TOOL_SUGGESTION_ACTION_KEY: &str = "suggest_type";
 const TOOL_SUGGESTION_TOOL_ID_KEY: &str = "tool_id";
 const TOOL_SUGGESTION_TOOL_TYPE_KEY: &str = "tool_type";
 
+/// Build an [`InjectUserInput`] closure around a submission-channel sender.
+///
+/// Both `Session::new` (initial startup) and `Session::refresh_mcp_servers`
+/// (per-turn MCP refresh) need this identical closure.  Having it in one
+/// place means the two call sites stay in sync automatically.
+pub(super) fn make_inject_user_input(tx_sub: Sender<Submission>) -> Arc<InjectUserInput> {
+    Arc::new(Box::new(move |text: String| {
+        let tx_sub = tx_sub.clone();
+        async move {
+            let id = uuid::Uuid::now_v7().to_string();
+            if let Err(err) = tx_sub
+                .send(Submission {
+                    id,
+                    op: Op::UserInput {
+                        items: vec![UserInput::Text {
+                            text,
+                            text_elements: Vec::new(),
+                        }],
+                        environments: None,
+                        final_output_json_schema: None,
+                        responsesapi_client_metadata: None,
+                        thread_settings: Default::default(),
+                    },
+                    trace: None,
+                })
+                .await
+            {
+                warn!("MCP inject_user_input: session submission channel closed: {err}");
+            }
+        }
+        .boxed()
+    }))
+}
+
 #[derive(Debug, PartialEq)]
 enum GuardianElicitationReview {
     NotRequested,
@@ -345,32 +379,7 @@ impl Session {
             guard.cancel();
             *guard = CancellationToken::new();
         }
-        let inject_user_input: Arc<InjectUserInput> = {
-            let tx_sub = self.tx_sub.clone();
-            Arc::new(Box::new(move |text: String| {
-                let tx_sub = tx_sub.clone();
-                async move {
-                    let id = uuid::Uuid::now_v7().to_string();
-                    let _ = tx_sub
-                        .send(Submission {
-                            id,
-                            op: Op::UserInput {
-                                items: vec![UserInput::Text {
-                                    text,
-                                    text_elements: Vec::new(),
-                                }],
-                                environments: None,
-                                final_output_json_schema: None,
-                                responsesapi_client_metadata: None,
-                                thread_settings: Default::default(),
-                            },
-                            trace: None,
-                        })
-                        .await;
-                }
-                .boxed()
-            }))
-        };
+        let inject_user_input = make_inject_user_input(self.tx_sub.clone());
         let (refreshed_manager, cancel_token) = McpConnectionManager::new(
             &mcp_servers,
             store_mode,

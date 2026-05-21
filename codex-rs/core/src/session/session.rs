@@ -1152,32 +1152,7 @@ impl Session {
                     session_configuration.cwd.to_path_buf(),
                 ),
             };
-            let inject_user_input: Arc<InjectUserInput> = {
-                let tx_sub = tx_sub.clone();
-                Arc::new(Box::new(move |text: String| {
-                    let tx_sub = tx_sub.clone();
-                    async move {
-                        let id = uuid::Uuid::now_v7().to_string();
-                        let _ = tx_sub
-                            .send(Submission {
-                                id,
-                                op: Op::UserInput {
-                                    items: vec![UserInput::Text {
-                                        text,
-                                        text_elements: Vec::new(),
-                                    }],
-                                    environments: None,
-                                    final_output_json_schema: None,
-                                    responsesapi_client_metadata: None,
-                                    thread_settings: Default::default(),
-                                },
-                                trace: None,
-                            })
-                            .await;
-                    }
-                    .boxed()
-                }))
-            };
+            let inject_user_input = super::mcp::make_inject_user_input(tx_sub.clone());
             let (mcp_connection_manager, cancel_token) = McpConnectionManager::new(
                 &mcp_servers,
                 config.mcp_oauth_credentials_store_mode,
