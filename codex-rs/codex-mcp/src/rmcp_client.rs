@@ -506,7 +506,7 @@ async fn start_server_task(
 
     let send_elicitation = elicitation_requests.make_sender(server_name.clone(), tx_event);
     let send_logging_message = if surface_notifications {
-        ElicitationRequestManager::make_notification_sender(
+        crate::elicitation::make_notification_sender(
             server_name.clone(),
             inject_user_input,
             notification_in_flight,

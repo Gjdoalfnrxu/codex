@@ -268,7 +268,11 @@ pub struct RawMcpServerConfig {
     pub _name: Option<String>,
     #[serde(default)]
     pub tools: Option<HashMap<String, McpServerToolConfig>>,
-    /// See [`McpServerConfig::surface_notifications`].
+    /// When `true`, `notifications/message` pushed by this MCP server are
+    /// rendered as structured `<mcp_notification>` frames and injected into
+    /// the active Codex session as user input so the model can act on them.
+    /// Defaults to `false`; opt in per server.  Has no effect when the server
+    /// does not emit logging notifications.
     #[serde(default)]
     pub surface_notifications: Option<bool>,
 }

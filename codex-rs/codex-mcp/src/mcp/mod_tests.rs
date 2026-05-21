@@ -330,7 +330,7 @@ async fn effective_mcp_servers_preserve_user_servers_and_add_codex_apps() {
             oauth: None,
             oauth_resource: None,
             tools: HashMap::new(),
-        surface_notifications: false,
+            surface_notifications: false,
         },
     );
     config.configured_mcp_servers.insert(
@@ -356,7 +356,7 @@ async fn effective_mcp_servers_preserve_user_servers_and_add_codex_apps() {
             oauth: None,
             oauth_resource: None,
             tools: HashMap::new(),
-        surface_notifications: false,
+            surface_notifications: false,
         },
     );
 
