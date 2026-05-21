@@ -18,18 +18,27 @@ use tracing::info;
 use tracing::warn;
 
 use crate::rmcp_client::SendElicitation;
+use crate::rmcp_client::SendLoggingMessage;
 
 #[derive(Clone)]
 pub(crate) struct LoggingClientHandler {
     client_info: ClientInfo,
     send_elicitation: Arc<SendElicitation>,
+    /// Optional callback for surfacing `notifications/message` into the session.
+    /// `None` means the server has `surface_notifications: false` (the default).
+    send_logging_message: Option<Arc<SendLoggingMessage>>,
 }
 
 impl LoggingClientHandler {
-    pub(crate) fn new(client_info: ClientInfo, send_elicitation: SendElicitation) -> Self {
+    pub(crate) fn new(
+        client_info: ClientInfo,
+        send_elicitation: SendElicitation,
+        send_logging_message: Option<SendLoggingMessage>,
+    ) -> Self {
         Self {
             client_info,
             send_elicitation: Arc::new(send_elicitation),
+            send_logging_message: send_logging_message.map(Arc::new),
         }
     }
 }

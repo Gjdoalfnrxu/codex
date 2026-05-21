@@ -494,7 +494,7 @@ async fn start_server_task(
     let send_elicitation = elicitation_requests.make_sender(server_name.clone(), tx_event);
 
     let initialize_result = client
-        .initialize(params, startup_timeout, send_elicitation)
+        .initialize(params, startup_timeout, send_elicitation, /*send_logging_message*/ None)
         .await
         .map_err(StartupOutcomeError::from)?;
 

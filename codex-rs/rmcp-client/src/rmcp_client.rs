@@ -22,6 +22,7 @@ use reqwest::header::AUTHORIZATION;
 use reqwest::header::HeaderMap;
 use rmcp::model::CallToolRequestParams;
 use rmcp::model::CallToolResult;
+use rmcp::model::LoggingMessageNotificationParam;
 use rmcp::model::ClientNotification;
 use rmcp::model::ClientRequest;
 use rmcp::model::CreateElicitationRequestParams;
@@ -258,6 +259,12 @@ pub type SendElicitation = Box<
     dyn Fn(RequestId, Elicitation) -> BoxFuture<'static, Result<ElicitationResponse>> + Send + Sync,
 >;
 
+/// Callback invoked when an MCP server pushes a `notifications/message` and the
+/// server's `surface_notifications` flag is `true`.  The rendered frame text is
+/// delivered to this callback so the caller can inject it into the session.
+pub type SendLoggingMessage =
+    Box<dyn Fn(LoggingMessageNotificationParam) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+
 pub struct ToolWithConnectorId {
     pub tool: Tool,
     pub connector_id: Option<String>,
@@ -377,10 +384,12 @@ impl RmcpClient {
         params: InitializeRequestParams,
         timeout: Option<Duration>,
         send_elicitation: SendElicitation,
+        send_logging_message: Option<SendLoggingMessage>,
     ) -> Result<InitializeResult> {
         let client_service = ElicitationClientService::new(
             params.clone(),
             send_elicitation,
+            send_logging_message,
             self.elicitation_pause_state.clone(),
         );
         let pending_transport = {
