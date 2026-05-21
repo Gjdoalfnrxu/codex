@@ -233,21 +233,57 @@ mod tests {
 
     #[tokio::test]
     async fn logging_callback_not_invoked_when_absent() {
-        // Verifies that a handler without a callback does not panic or error
-        // when a logging message arrives.
-        let handler = LoggingClientHandler::new(
+        // Verifies that a handler without a callback does NOT invoke any
+        // callback side-effect.  The test works by sharing the same counter
+        // `Arc` with a Some-branch handler (to confirm the counter works) and
+        // verifying it stays at zero when the None-branch handler is called.
+
+        let call_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count_clone = Arc::clone(&call_count);
+        let sentinel_callback: SendLoggingMessage = Box::new(move |_params| {
+            let c = Arc::clone(&count_clone);
+            async move {
+                c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+            .boxed()
+        });
+
+        // Confirm the sentinel callback itself works.
+        let handler_with_cb = LoggingClientHandler::new(
+            stub_client_info(),
+            stub_send_elicitation(),
+            Some(sentinel_callback),
+        );
+        handler_with_cb
+            .invoke_logging_callback(LoggingMessageNotificationParam {
+                level: LoggingLevel::Debug,
+                logger: None,
+                data: json!("test"),
+            })
+            .await;
+        assert_eq!(call_count.load(std::sync::atomic::Ordering::SeqCst), 1,
+            "sentinel callback must be invoked when handler has Some(callback)");
+
+        // Now use a None handler — the counter must NOT increment.
+        let handler_no_cb = LoggingClientHandler::new(
             stub_client_info(),
             stub_send_elicitation(),
             /*send_logging_message*/ None,
         );
-
-        handler
+        handler_no_cb
             .invoke_logging_callback(LoggingMessageNotificationParam {
                 level: LoggingLevel::Debug,
                 logger: None,
                 data: json!({ "key": "value" }),
             })
             .await;
-        // no panic = pass
+
+        // If any callback was invoked, the counter would be 2.
+        assert_eq!(
+            call_count.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "no callback must be invoked when handler has None"
+        );
     }
 }
