@@ -196,6 +196,7 @@ fn insert_rmcp_test_server(config: &mut Config, command: String, approval_mode: 
             oauth: None,
             oauth_resource: None,
             tools: HashMap::new(),
+        surface_notifications: false,
         },
     );
     if let Err(err) = config.mcp_servers.set(servers) {

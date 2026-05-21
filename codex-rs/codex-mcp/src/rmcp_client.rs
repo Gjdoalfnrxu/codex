@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use crate::codex_apps::normalize_codex_apps_callable_namespace;
 use crate::codex_apps::normalize_codex_apps_tool_title;
 use crate::codex_apps::write_cached_codex_apps_tools_if_needed;
 use crate::elicitation::ElicitationRequestManager;
+use crate::elicitation::InjectUserInput;
 use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::mcp::ToolPluginProvenance;
 use crate::runtime::McpRuntimeEnvironment;
@@ -61,6 +63,7 @@ use rmcp::model::Implementation;
 use rmcp::model::InitializeRequestParams;
 use rmcp::model::ProtocolVersion;
 use rmcp::model::Tool as RmcpTool;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -145,6 +148,8 @@ impl AsyncManagedClient {
         runtime_environment: McpRuntimeEnvironment,
         runtime_auth_provider: Option<SharedAuthProvider>,
         client_elicitation_capability: ElicitationCapability,
+        inject_user_input: Option<Arc<InjectUserInput>>,
+        notification_in_flight: Arc<Mutex<HashSet<String>>>,
     ) -> Self {
         let tool_filter = server
             .configured_config()
@@ -192,6 +197,11 @@ impl AsyncManagedClient {
                         elicitation_requests,
                         codex_apps_tools_cache_context,
                         client_elicitation_capability,
+                        surface_notifications: server
+                            .configured_config()
+                            .is_some_and(|config| config.surface_notifications),
+                        inject_user_input,
+                        notification_in_flight,
                     },
                 )
                 .await
@@ -469,6 +479,9 @@ async fn start_server_task(
         elicitation_requests,
         codex_apps_tools_cache_context,
         client_elicitation_capability,
+        surface_notifications,
+        inject_user_input,
+        notification_in_flight,
     } = params;
     let params = InitializeRequestParams {
         meta: None,
@@ -492,9 +505,18 @@ async fn start_server_task(
     };
 
     let send_elicitation = elicitation_requests.make_sender(server_name.clone(), tx_event);
+    let send_logging_message = if surface_notifications {
+        crate::elicitation::make_notification_sender(
+            server_name.clone(),
+            inject_user_input,
+            notification_in_flight,
+        )
+    } else {
+        None
+    };
 
     let initialize_result = client
-        .initialize(params, startup_timeout, send_elicitation)
+        .initialize(params, startup_timeout, send_elicitation, send_logging_message)
         .await
         .map_err(StartupOutcomeError::from)?;
 
@@ -554,6 +576,12 @@ struct StartServerTaskParams {
     elicitation_requests: ElicitationRequestManager,
     codex_apps_tools_cache_context: Option<CodexAppsToolsCacheContext>,
     client_elicitation_capability: ElicitationCapability,
+    /// Whether this server opted in to `notifications/message` injection.
+    surface_notifications: bool,
+    /// Shared callback for injecting text into the active session as user input.
+    inject_user_input: Option<Arc<InjectUserInput>>,
+    /// Per-server re-entry guard: server names currently with a notification turn in-flight.
+    notification_in_flight: Arc<Mutex<HashSet<String>>>,
 }
 
 async fn make_rmcp_client(

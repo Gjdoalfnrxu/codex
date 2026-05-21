@@ -4355,6 +4355,7 @@ async fn session_new_fails_when_zsh_fork_enabled_without_zsh_path() {
     };
 
     let (tx_event, _rx_event) = async_channel::unbounded();
+    let (tx_sub, _rx_sub) = async_channel::bounded(1);
     let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
     let plugins_manager = Arc::new(PluginsManager::new(config.codex_home.to_path_buf()));
     let mcp_manager = Arc::new(McpManager::new(Arc::clone(&plugins_manager)));
@@ -4370,6 +4371,7 @@ async fn session_new_fails_when_zsh_fork_enabled_without_zsh_path() {
         models_manager,
         Arc::new(ExecPolicyManager::default()),
         tx_event,
+        tx_sub,
         agent_status_tx,
         InitialHistory::New,
         SessionSource::Exec,
@@ -4595,10 +4597,12 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         /*goal_tools_supported*/ true,
     );
 
+    let (tx_sub, _rx_sub) = async_channel::bounded(1);
     let session = Session {
         conversation_id: thread_id,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         tx_event,
+        tx_sub,
         agent_status: agent_status_tx,
         out_of_band_elicitation_paused: watch::channel(false).0,
         state: Mutex::new(state),
@@ -4697,6 +4701,7 @@ async fn make_session_with_config_and_rx(
     };
 
     let (tx_event, rx_event) = async_channel::unbounded();
+    let (tx_sub, _rx_sub) = async_channel::bounded(1);
     let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
     let plugins_manager = Arc::new(PluginsManager::new(config.codex_home.to_path_buf()));
     let mcp_manager = Arc::new(McpManager::new(Arc::clone(&plugins_manager)));
@@ -4713,6 +4718,7 @@ async fn make_session_with_config_and_rx(
         models_manager,
         Arc::new(ExecPolicyManager::default()),
         tx_event,
+        tx_sub,
         agent_status_tx,
         InitialHistory::New,
         SessionSource::Exec,
@@ -4800,6 +4806,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
     };
 
     let (tx_event, rx_event) = async_channel::unbounded();
+    let (tx_sub, _rx_sub) = async_channel::bounded(1);
     let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
     let plugins_manager = Arc::new(PluginsManager::new(config.codex_home.to_path_buf()));
     let mcp_manager = Arc::new(McpManager::new(Arc::clone(&plugins_manager)));
@@ -4816,6 +4823,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         models_manager,
         Arc::new(ExecPolicyManager::default()),
         tx_event,
+        tx_sub,
         agent_status_tx,
         initial_history,
         session_source,
@@ -6424,10 +6432,12 @@ where
         /*goal_tools_supported*/ true,
     ));
 
+    let (tx_sub, _rx_sub) = async_channel::bounded(1);
     let session = Arc::new(Session {
         conversation_id: thread_id,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         tx_event,
+        tx_sub,
         agent_status: agent_status_tx,
         out_of_band_elicitation_paused: watch::channel(false).0,
         state: Mutex::new(state),

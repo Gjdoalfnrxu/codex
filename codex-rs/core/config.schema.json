@@ -2357,6 +2357,11 @@
           "default": null,
           "type": "boolean"
         },
+        "surface_notifications": {
+          "default": null,
+          "description": "When `true`, `notifications/message` pushed by this MCP server are rendered as structured `<mcp_notification>` frames and injected into the active Codex session as user input so the model can act on them. Defaults to `false`; opt in per server.  Has no effect when the server does not emit logging notifications.",
+          "type": "boolean"
+        },
         "tool_timeout_sec": {
           "default": null,
           "format": "double",

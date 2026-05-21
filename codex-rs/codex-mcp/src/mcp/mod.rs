@@ -292,6 +292,7 @@ pub async fn read_mcp_resource(
         tool_plugin_provenance(config),
         auth,
         /*elicitation_reviewer*/ None,
+        /*inject_user_input*/ None,
     )
     .await;
 
@@ -361,6 +362,7 @@ pub async fn collect_mcp_server_status_snapshot_with_detail(
         tool_plugin_provenance,
         auth,
         /*elicitation_reviewer*/ None,
+        /*inject_user_input*/ None,
     )
     .await;
 
@@ -465,6 +467,7 @@ fn codex_apps_mcp_server_config(config: &McpConfig) -> McpServerConfig {
         oauth: None,
         oauth_resource: None,
         tools: HashMap::new(),
+        surface_notifications: false,
     }
 }
 
