@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -62,6 +63,7 @@ use rmcp::model::Implementation;
 use rmcp::model::InitializeRequestParams;
 use rmcp::model::ProtocolVersion;
 use rmcp::model::Tool as RmcpTool;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -147,6 +149,7 @@ impl AsyncManagedClient {
         runtime_auth_provider: Option<SharedAuthProvider>,
         client_elicitation_capability: ElicitationCapability,
         inject_user_input: Option<Arc<InjectUserInput>>,
+        notification_in_flight: Arc<Mutex<HashSet<String>>>,
     ) -> Self {
         let tool_filter = server
             .configured_config()
@@ -198,6 +201,7 @@ impl AsyncManagedClient {
                             .configured_config()
                             .is_some_and(|config| config.surface_notifications),
                         inject_user_input,
+                        notification_in_flight,
                     },
                 )
                 .await
@@ -477,6 +481,7 @@ async fn start_server_task(
         client_elicitation_capability,
         surface_notifications,
         inject_user_input,
+        notification_in_flight,
     } = params;
     let params = InitializeRequestParams {
         meta: None,
@@ -501,7 +506,11 @@ async fn start_server_task(
 
     let send_elicitation = elicitation_requests.make_sender(server_name.clone(), tx_event);
     let send_logging_message = if surface_notifications {
-        ElicitationRequestManager::make_notification_sender(server_name.clone(), inject_user_input)
+        ElicitationRequestManager::make_notification_sender(
+            server_name.clone(),
+            inject_user_input,
+            notification_in_flight,
+        )
     } else {
         None
     };
@@ -571,6 +580,8 @@ struct StartServerTaskParams {
     surface_notifications: bool,
     /// Shared callback for injecting text into the active session as user input.
     inject_user_input: Option<Arc<InjectUserInput>>,
+    /// Per-server re-entry guard: server names currently with a notification turn in-flight.
+    notification_in_flight: Arc<Mutex<HashSet<String>>>,
 }
 
 async fn make_rmcp_client(

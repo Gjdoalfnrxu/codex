@@ -11,6 +11,7 @@
 //! XML-like frames and injects them as user input via `InjectUserInput`.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
@@ -38,6 +39,7 @@ use rmcp::model::ElicitationAction;
 use rmcp::model::RequestId;
 use tokio::sync::Mutex;
 use tokio::sync::oneshot;
+use tracing::warn;
 
 #[derive(Debug, Clone)]
 pub struct ElicitationReviewRequest {
@@ -263,22 +265,63 @@ impl ElicitationRequestManager {
     ///
     /// Returns `None` when the flag is `false` or no injection channel is
     /// available (the caller passes `inject = None`).
+    ///
+    /// `in_flight` is a shared set of server names that currently have a
+    /// notification turn in-flight.  If a second notification arrives while
+    /// the first is still being submitted, it is silently dropped with a
+    /// `warn!` log — see `make_notification_in_flight_guard`.
     pub(crate) fn make_notification_sender(
         server_name: String,
         inject: Option<Arc<InjectUserInput>>,
+        in_flight: Arc<Mutex<HashSet<String>>>,
     ) -> Option<SendLoggingMessage> {
         let inject = inject?;
         Some(Box::new(move |params: LoggingMessageNotificationParam| {
             let server_name = server_name.clone();
             let inject = Arc::clone(&inject);
+            let in_flight = Arc::clone(&in_flight);
             async move {
+                // Re-entry guard: drop the notification if this server already
+                // has a turn being submitted.
+                //
+                // TODO: Ideally we would clear the guard when the session turn
+                // _completes_ (not just when tx_sub.send() returns), which
+                // would require InjectUserInput to return the submission ID and
+                // a way to subscribe to turn-completion events.  The current
+                // approach clears after the channel send, which is safe (no
+                // unbounded re-entry) but could miss notifications that arrive
+                // during a long-running turn.
+                {
+                    let mut guard = in_flight.lock().await;
+                    if guard.contains(&server_name) {
+                        warn!(
+                            server = %server_name,
+                            "dropping MCP notification: server already has a turn in-flight \
+                             (re-entry prevention)"
+                        );
+                        return Ok(());
+                    }
+                    guard.insert(server_name.clone());
+                }
+
                 let text = render_notification_frame(&server_name, &params);
                 inject(text).await;
+
+                // Clear the guard once the submission has been sent.
+                in_flight.lock().await.remove(&server_name);
+
                 Ok(())
             }
             .boxed()
         }))
     }
+}
+
+/// Create a shared in-flight guard for use across all notification senders
+/// belonging to the same session.  All servers share the same guard set so
+/// the guard is keyed per server_name.
+pub(crate) fn make_notification_in_flight_guard() -> Arc<Mutex<HashSet<String>>> {
+    Arc::new(Mutex::new(HashSet::new()))
 }
 
 /// Render a `notifications/message` payload as a structured text frame.
@@ -481,5 +524,79 @@ mod render_tests {
         assert!(frame.starts_with("<mcp_notification server=\"my-server\""));
         assert!(frame.ends_with("</mcp_notification>"));
         assert_eq!(count_closing_tags(&frame), 1);
+    }
+}
+
+#[cfg(test)]
+mod loop_guard_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+
+    use futures::FutureExt;
+    use rmcp::model::LoggingLevel;
+    use rmcp::model::LoggingMessageNotificationParam;
+    use serde_json::json;
+
+    use super::ElicitationRequestManager;
+    use super::InjectUserInput;
+    use super::make_notification_in_flight_guard;
+
+    fn stub_params() -> LoggingMessageNotificationParam {
+        LoggingMessageNotificationParam {
+            level: LoggingLevel::Info,
+            logger: None,
+            data: json!("hello"),
+        }
+    }
+
+    /// First notification from a server is delivered; a concurrent second
+    /// notification (sent while the first inject is in-flight) is dropped.
+    #[tokio::test]
+    async fn second_notification_dropped_while_first_in_flight() {
+        let inject_count = Arc::new(AtomicUsize::new(0));
+
+        // Build an inject fn that records calls.
+        let counter = Arc::clone(&inject_count);
+        let inject: Arc<InjectUserInput> = Arc::new(Box::new(move |_text: String| {
+            let c = Arc::clone(&counter);
+            async move {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+            .boxed()
+        }));
+
+        let in_flight = make_notification_in_flight_guard();
+        let sender = ElicitationRequestManager::make_notification_sender(
+            "test-server".to_string(),
+            Some(Arc::clone(&inject)),
+            Arc::clone(&in_flight),
+        )
+        .expect("sender must be Some when inject is Some");
+
+        // Simulate re-entry: manually insert the server into the guard *before*
+        // calling the sender the second time, as if the first is still in-flight.
+        in_flight.lock().await.insert("test-server".to_string());
+
+        // This call should be dropped because "test-server" is already in-flight.
+        sender(stub_params()).await.expect("callback must not error");
+
+        // Inject was not called (guard fired).
+        assert_eq!(
+            inject_count.load(Ordering::SeqCst),
+            0,
+            "second notification must be dropped while guard is active"
+        );
+
+        // Clear the guard (simulates first turn completing).
+        in_flight.lock().await.remove("test-server");
+
+        // Now the third notification should go through.
+        sender(stub_params()).await.expect("callback must not error");
+        assert_eq!(
+            inject_count.load(Ordering::SeqCst),
+            1,
+            "notification must be delivered after guard is cleared"
+        );
     }
 }

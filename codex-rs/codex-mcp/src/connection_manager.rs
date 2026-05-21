@@ -19,6 +19,7 @@ use crate::codex_apps::write_cached_codex_apps_tools_if_needed;
 use crate::elicitation::ElicitationRequestManager;
 use crate::elicitation::ElicitationReviewerHandle;
 use crate::elicitation::InjectUserInput;
+use crate::elicitation::make_notification_in_flight_guard;
 use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::mcp::ToolPluginProvenance;
 use crate::rmcp_client::AsyncManagedClient;
@@ -197,6 +198,10 @@ impl McpConnectionManager {
             elicitation_reviewer,
         );
         let tool_plugin_provenance = Arc::new(tool_plugin_provenance);
+        // Shared re-entry guard: tracks which servers currently have a
+        // notification turn being submitted so a second notification from the
+        // same server is dropped rather than causing an injection loop.
+        let notification_in_flight = make_notification_in_flight_guard();
         let startup_submit_id = submit_id.clone();
         let codex_apps_auth_provider = auth
             .filter(|auth| auth.uses_codex_backend())
@@ -254,6 +259,7 @@ impl McpConnectionManager {
                 runtime_auth_provider,
                 client_elicitation_capability.clone(),
                 inject_user_input.clone(),
+                Arc::clone(&notification_in_flight),
             );
             clients.insert(server_name.clone(), async_managed_client.clone());
             let tx_event = tx_event.clone();
